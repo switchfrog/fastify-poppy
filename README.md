@@ -1,44 +1,42 @@
 # fastify-poppy
 
+Zero-dependency Fastify 5 plugin for [Personal Agent Protocol (Poppy 1.0)](https://personalagentprotocol.org/docs/1.0/spec#discovery) discovery, letting personal AI agents find your site, APIs, and OAuth server. It registers `/.well-known/poppy.json` and, by default, `/.well-known/oauth-protected-resource` (for optional [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) OAuth resource metadata). Requires Fastify 5 on Node.js 20+.
+
+Serving a static `poppy.json` from `@fastify/static` breaks down when staging or preview hosts answer with your production domain, or when a wildcard SPA fallback returns `200 text/html` on `/.well-known/oauth-protected-resource` where agents expect a JSON `404`. `fastify-poppy` checks the incoming `Host` header on each request: unlisted hosts get a JSON `404`, and when `oauth` is omitted, `/.well-known/oauth-protected-resource` returns a JSON `404` instead of falling through to an HTML route.
+
+## Install
+
 ```sh
 npm install fastify-poppy
 ```
 
-Publish [Poppy 1.0 discovery](https://personalagentprotocol.org/docs/1.0/spec#discovery) in a Fastify 5 app. Register once at the root, before listening:
+## Quick start
+
+Register `poppy` once at the root of your Fastify instance (not under a route `prefix`):
 
 ```ts
 import Fastify from "fastify";
 import poppy from "fastify-poppy";
 
 const app = Fastify();
+
 await app.register(poppy, {
   organization: { name: "Example", domain: "example.com" },
 });
+
 await app.listen({ port: 3000 });
 ```
 
-> **Already serving `/.well-known/oauth-protected-resource`?** Set `manageOAuthRoute: false` at registration. Otherwise the plugin reserves that exact route even with `enabled: false` or no issuer. It takes precedence over wildcard proxies and static files, and an existing exact route will conflict.
+CommonJS works with `const poppy = require("fastify-poppy")` (or `import poppy = require("fastify-poppy")` in TypeScript without `esModuleInterop`).
 
-Replace the name and domain, then serve the app over HTTPS. Fastify is a peer; the plugin has no runtime dependencies. TypeScript users can `import type { PoppyOptions } from "fastify-poppy"`. Without default import interop use `import poppy = require("fastify-poppy")`.
+If your app already registers `/.well-known/oauth-protected-resource`, pass `manageOAuthRoute: false` so Fastify doesn't fail on a duplicate route registration.
 
-In a CommonJS application:
+### Testing locally
 
-```ts
-const poppy = require("fastify-poppy");
-
-async function start() {
-  const app = require("fastify")();
-  await app.register(poppy, { organization: { name: "Example", domain: "example.com" } });
-  await app.listen({ port: 3000 });
-}
-
-start().catch(console.error);
-```
-
-Try it locally, preserving the configured Host:
+Against a local server on port `3000`, pass your configured `Host` header to `curl`:
 
 ```sh
-curl -i -H 'Host: example.com' http://127.0.0.1:3000/.well-known/poppy.json
+curl -H 'Host: example.com' http://127.0.0.1:3000/.well-known/poppy.json
 ```
 
 ```json
@@ -49,15 +47,17 @@ curl -i -H 'Host: example.com' http://127.0.0.1:3000/.well-known/poppy.json
 }
 ```
 
-This tells Personal Agents they can browse as signed-out visitors. Without an issuer, `/.well-known/oauth-protected-resource` returns a JSON 404 instead of a successful HTML fallback. The plugin publishes public declarations only. It does not detect agents, collect telemetry, verify Sessions, implement browser join or run an authorization server.
+`web` defaults to `{}` (ordinary signed-out web browsing). If you also want to open the endpoint directly in a browser locally, include `127.0.0.1:3000` in `hosts: ["example.com", "127.0.0.1:3000"]` during dev; `localhost` and `[::1]` are rejected because Poppy requires a dotted domain or canonical IPv4 address.
 
-## Existing APIs and sign-in
-
-Add only interfaces that already support the protocol. For example, replace the registration above with:
+## Advertising APIs and OAuth
 
 ```ts
 await app.register(poppy, {
-  organization: { name: "Example", domain: "example.com", logo_uri: "https://example.com/logo.png" },
+  organization: {
+    name: "Example",
+    domain: "example.com",
+    logo_uri: "https://example.com/logo.png",
+  },
   apis: [
     { type: "openapi", url: "https://example.com/openapi.json", description: "Look up orders" },
     { type: "mcp", url: "https://example.com/mcp", description: "Search the catalog" },
@@ -66,30 +66,125 @@ await app.register(poppy, {
     issuer: "https://login.example.com",
     scopes_supported: ["orders:read"],
     scopes: { "orders:read": "View your orders" },
-    scope_hints: { "orders:read": { changes: "none", personal_data: true } },
+    scope_hints: {
+      "orders:read": { changes: "none", personal_data: true },
+    },
   },
 });
 ```
 
-`oauth` supplies `auth` in the Poppy document. The plugin publishes the issuer in `authorization_servers` and nonempty `scopes_supported` in [RFC 9728 metadata](https://www.rfc-editor.org/rfc/rfc9728) with `resource: "https://example.com"`. Your issuer must list each serving origin (no trailing slash) in `protected_resources`. Never put credentials here.
+With `oauth` configured, the two routes emit:
 
-- `oauth.disabled: true` keeps issuer identity but advertises no agent sign-in. Omit supported scopes. Use `manageOAuthRoute: false` to leave the metadata route entirely to your application; maintain the issuer and scopes there.
-- `web.browser_session_endpoint` advertises an existing [browser join flow](https://personalagentprotocol.org/docs/1.0/spec#web-browsing). Use an HTTPS base without a trailing slash, query or fragment. If you offer sign-in with join, support `poppy:browser-sign-in` and require it on the access token. If that scope gives full account access, set `web.unscoped: true`, describe the full access in the scope description and ask the user to approve it in Direct and Device Sign-In. To request no browser access, set `web.disabled: true`, omit join, and list an API or Company Agent.
-- `agent.protocols` is a nonempty list of `{ type, endpoint, description }`. A `poppy` entry may specify `access: "session"` or `"signed_in"`. Signed-in access and Mediated Sign-In require an enabled issuer. `tasks: { endpoint }` points to your tasks service.
-- `extensions` maps standard or domain-prefixed names to nonempty lists, e.g. `{ "example.com/gift-wrap": [{ version: "1", endpoint: "https://example.com/wrap" }] }`. Browser Control v1 and Operations with an endpoint require browser join. Extra extension fields must be plain JSON data, never accessors or functions. You are responsible for their extension-specific semantics.
-- `supported_versions` links other versions to documents on the same single serving host, e.g. `{ "0.4": "https://example.com/poppy/0.4.json" }`. The root document always declares 1.0.
+```jsonc
+// GET /.well-known/oauth-protected-resource -> 200
+{
+  "resource": "https://example.com",
+  "authorization_servers": ["https://login.example.com"],
+  "scopes_supported": ["orders:read"]
+}
 
-## Deployment
+// GET /.well-known/poppy.json -> 200
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "Example",
+    "domain": "example.com",
+    "logo_uri": "https://example.com/logo.png"
+  },
+  "web": {},
+  // ...apis, plus:
+  "auth": {
+    "issuer": "https://login.example.com",
+    "scopes": { "orders:read": "View your orders" },
+    "scope_hints": {
+      "orders:read": { "changes": "none", "personal_data": true }
+    }
+  }
+}
+```
 
-- Options are checked and documents serialized at registration. Use absolute HTTPS URLs without credentials, fragments, dot segments or explicit `:443`. Issuers cannot contain queries. Use a dotted DNS name or canonical IPv4 address, optionally with a non-default port. For a local test, use `hosts: ["127.0.0.1:3000"]` and request that exact authority. `localhost` and `[::1]` are not accepted.
-- `hosts: ["example.com", "shop.example.com"]` **replaces** the default host. Each response names the matching lowercase authority. Preserve the public Host (or HTTP/2 authority) at the proxy; forwarding headers are ignored even with `trustProxy`. Unlisted hosts and `enabled: false` return JSON 404 with `Cache-Control: no-store`. An empty list is invalid.
-- Register global Helmet, CORS, compression, rate limiting and custom HTTP methods first. Exempt both paths from global authentication. Swagger hides these routes. Keep the exact routes public and ahead of authentication, rewrites and SPA fallbacks at the edge. GET and HEAD use the same representation headers. Other Fastify methods return 405 with `Allow: GET, HEAD` unless an earlier hook handles the request, such as the default CORS preflight. With `preflightContinue: true`, handle OPTIONS before Poppy.
-- Successes vary by Host and can be cached for five minutes. Preserve Vary and the authority in the CDN cache key. Purge cached responses when disabling discovery. Verify both paths on the public host and a denied preview host after deployment.
+`scopes_supported` is optional: omitting it (or passing `[]`) leaves that key out of `oauth-protected-resource` so agents read supported scopes from your OAuth issuer's server metadata instead. Setting `oauth.disabled: true` keeps returning `200` with your issuer identity on both endpoints and adds `auth.disabled: true` in `poppy.json` so agents don't offer sign-in.
 
-## Development
+## Options
 
-For Node ESM bundles, keep packages external (for example, esbuild `--packages=external`).
+`app.register(poppy, options)` validates all options and pre-serializes the JSON payloads before `app.listen()`, throwing a `TypeError` on malformed `https://` URLs, wildcards, or invalid option combinations:
 
-Use Node 24 and run `npm ci && npm run typecheck && npm test && npm pack`. The tests include live HTTP requests with Helmet, CORS, compression, static files and a custom fallback. Releases use an npm trusted publisher for this repository's `release.yml` workflow and the protected `npm` environment. Matching version tags publish prereleases to `next` and stable versions to `latest`.
+```ts
+export interface PoppyOptions {
+  organization: {
+    name: string;
+    domain: string;      // dotted DNS name or IPv4 without scheme or :443, e.g. "example.com" or "shop.example.com:8443"
+    logo_uri?: string;   // https:// URL
+  };
+  hosts?: readonly string[];      // replaces [organization.domain]; list organization.domain too to keep both
+  enabled?: boolean;              // default: true; false returns a JSON 404 on registered paths
+  manageOAuthRoute?: boolean;     // default: true
+  web?: {
+    disabled?: boolean;                // API/agent-only; requires apis or agent and no browser_session_endpoint
+    unscoped?: boolean;                // browser sign-in grants full account access
+    browser_session_endpoint?: string; // https:// base URL without trailing slash, query, or fragment
+  };
+  apis?: readonly {
+    type: "openapi" | "mcp";
+    url: string;         // https:// URL
+    description: string;
+  }[];
+  oauth?: {
+    issuer: string;      // https:// issuer URL without query or fragment
+    disabled?: boolean;
+    // Emitted in /.well-known/oauth-protected-resource. Must be omitted or [] when disabled is true or manageOAuthRoute is false.
+    scopes_supported?: readonly string[];
+    scopes?: Record<string, string>;      // emitted under auth.scopes in /.well-known/poppy.json
+    scope_hints?: Record<string, {        // emitted under auth.scope_hints in /.well-known/poppy.json
+      changes: "none" | "reversible" | "irreversible";
+      personal_data: boolean;
+    }>;
+  };
+  agent?: {
+    protocols: readonly {
+      type: string;
+      endpoint: string;  // https:// URL
+      description: string;
+      access?: "session" | "signed_in";
+    }[];
+  };
+  tasks?: { endpoint: string }; // https:// URL
+  extensions?: Record<string, readonly ({
+    version: string;
+    endpoint?: string;   // https:// URL
+  } & Record<string, Json>)[]>;
+  // Maps older versions to https:// URLs on your domain, e.g. { "0.4": "https://example.com/poppy/0.4.json" }.
+  // Only allowed when a single host is configured, and every URL must match that host.
+  supported_versions?: Record<string, string>;
+}
+
+type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
+```
+
+When one Fastify instance serves multiple domains, list all of them in `hosts`. Each response sets `organization.domain` and the OAuth `resource` to whichever allowed host matched the request.
+
+## Reverse proxies and plugin ordering
+
+To prevent untrusted `X-Forwarded-Host` headers from spoofing another domain's discovery document, `fastify-poppy` reads `Host` (and HTTP/2 `:authority`) directly from `request.raw.headers`, even when Fastify's `trustProxy` option is enabled. If you deploy behind a CDN or PaaS proxy that rewrites `Host` to an internal origin hostname, configure the proxy to preserve the public `Host` header on `/.well-known/*`.
+
+Register global `@fastify/helmet`, `@fastify/cors`, `@fastify/compress`, and rate-limiting plugins before `fastify-poppy`, and exempt both `.well-known` paths from any global `onRequest` authentication hook. Both routes set `schema: { hide: true }` so they stay out of `@fastify/swagger` specs.
+
+Both routes handle exact `GET` and `HEAD` URLs only. Requests carrying a query string like `?v=1` return a JSON `404` (Poppy 1.0 forbids query strings on discovery URLs). Other HTTP methods return `405` with `Allow: GET, HEAD` unless an earlier hook such as `@fastify/cors`'s `OPTIONS` preflight handler answers first.
+
+### Caching
+
+`200` responses include `Vary: Host` and `Cache-Control: public, max-age=300`, and `404` / `405` responses send `Cache-Control: no-store`. Include `Host` in your CDN cache key and purge cached documents when changing domains or setting `enabled: false`.
+
+## Contributing
+
+Repo scripts run TypeScript directly on Node.js 24:
+
+```sh
+npm ci
+npm run typecheck
+npm test
+```
+
+## License
 
 [MIT](LICENSE)
