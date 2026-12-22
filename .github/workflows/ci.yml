@@ -1,0 +1,50 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check the packed package as a consumer
+        run: |
+          archive=$(npm pack --silent)
+          mkdir "$RUNNER_TEMP/tools"
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-save publint@0.3.25 @arethetypeswrong/cli@0.18.6
+          "$RUNNER_TEMP/tools/node_modules/.bin/publint" --strict "$archive"
+          "$RUNNER_TEMP/tools/node_modules/.bin/attw" "$archive"
+          root=$PWD
+          cd "$RUNNER_TEMP"
+          mkdir consumer && cd consumer
+          npm init -y
+          npm install --ignore-scripts fastify@5 @types/node@22 "$root/$archive"
+          cp "$root/consumer/smoke.ts" .
+          "$root/node_modules/.bin/tsc" --strict --module NodeNext --esModuleInterop false --allowSyntheticDefaultImports smoke.ts
+          node smoke.js
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.node == 22
+        with:
+          node-version: 20
+          package-manager-cache: false
+      - if: matrix.node == 22
+        run: node "$RUNNER_TEMP/consumer/smoke.js"
