@@ -1,6 +1,6 @@
 # fastify-poppy
 
-Zero-dependency Fastify 5 plugin for [Personal Agent Protocol (Poppy 1.0)](https://personalagentprotocol.org/docs/1.0/spec#discovery) discovery, letting personal AI agents find your site, APIs, and OAuth server. It registers `/.well-known/poppy.json` and, by default, `/.well-known/oauth-protected-resource` (for optional [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) OAuth resource metadata). Requires Fastify 5 on Node.js 20+.
+Fastify 5 plugin for [Personal Agent Protocol (Poppy 1.0)](https://personalagentprotocol.org/docs/1.0/spec#discovery) discovery, letting personal AI agents find your site, APIs, and OAuth server. Built on `poppy-core`, it registers `/.well-known/poppy.json` and, by default, `/.well-known/oauth-protected-resource` (for optional [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) OAuth resource metadata). Requires Fastify 5 on Node.js 20+.
 
 Serving a static `poppy.json` from `@fastify/static` breaks down when staging or preview hosts answer with your production domain, or when a wildcard SPA fallback returns `200 text/html` on `/.well-known/oauth-protected-resource` where agents expect a JSON `404`. `fastify-poppy` checks the incoming `Host` header on each request: unlisted hosts get a JSON `404`, and when `oauth` is omitted, `/.well-known/oauth-protected-resource` returns a JSON `404` instead of falling through to an HTML route.
 
@@ -49,9 +49,20 @@ curl -H 'Host: example.com' http://127.0.0.1:3000/.well-known/poppy.json
 
 `web` defaults to `{}` (ordinary signed-out web browsing). If you also want to open the endpoint directly in a browser locally, include `127.0.0.1:3000` in `hosts: ["example.com", "127.0.0.1:3000"]` during dev; `localhost` and `[::1]` are rejected because Poppy requires a dotted domain or canonical IPv4 address.
 
+To run the full discovery, host-isolation, and `HEAD` checks against a local or staging server, use [`poppy-conformance`](https://github.com/switchfrog/poppy-conformance):
+
+```sh
+npx poppy-conformance --url http://127.0.0.1:3000 --host example.com
+```
+
 ## Advertising APIs and OAuth
 
 ```ts
+import Fastify from "fastify";
+import poppy, { type PoppyOptions } from "fastify-poppy";
+
+const app = Fastify();
+
 await app.register(poppy, {
   organization: {
     name: "Example",
@@ -70,7 +81,9 @@ await app.register(poppy, {
       "orders:read": { changes: "none", personal_data: true },
     },
   },
-});
+} satisfies PoppyOptions);
+
+await app.listen({ port: 3000 });
 ```
 
 With `oauth` configured, the two routes emit:
@@ -103,7 +116,7 @@ With `oauth` configured, the two routes emit:
 }
 ```
 
-`scopes_supported` is optional: omitting it (or passing `[]`) leaves that key out of `oauth-protected-resource` so agents read supported scopes from your OAuth issuer's server metadata instead. Setting `oauth.disabled: true` keeps returning `200` with your issuer identity on both endpoints and adds `auth.disabled: true` in `poppy.json` so agents don't offer sign-in.
+`scopes_supported` is optional: omitting it (or passing `[]`) leaves that key out of `oauth-protected-resource` so agents read supported scopes from your OAuth issuer's server metadata instead. Setting `oauth.disabled: true` (with `scopes_supported`, `scopes`, and `scope_hints` omitted) keeps returning `200` with your issuer identity on both endpoints and adds `auth.disabled: true` in `poppy.json` so agents don't offer sign-in.
 
 ## Options
 
@@ -173,11 +186,11 @@ Both routes handle exact `GET` and `HEAD` URLs only. Requests carrying a query s
 
 ### Caching
 
-`200` responses include `Vary: Host` and `Cache-Control: public, max-age=300`, and `404` / `405` responses send `Cache-Control: no-store`. Include `Host` in your CDN cache key and purge cached documents when changing domains or setting `enabled: false`.
+`200` (and `304` on `If-None-Match: *`) responses include `Vary: Host` and `Cache-Control: public, max-age=300`, while `404`, `405`, and `412` responses send `Cache-Control: no-store`. Include `Host` in your CDN cache key and purge cached documents when changing domains or setting `enabled: false`.
 
 ## Contributing
 
-Repo scripts run TypeScript directly on Node.js 24:
+Requires Node.js 22.18+:
 
 ```sh
 npm ci

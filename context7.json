@@ -1,0 +1,6 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "fastify-poppy",
+  "description": "Fastify plugin for Personal Agent Protocol (Poppy 1.0) discovery at /.well-known/poppy.json and RFC 9728 OAuth metadata.",
+  "excludeFolders": [".github", "consumer", "dist", "scripts", "tests"]
+}

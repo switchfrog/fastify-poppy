@@ -1,14 +1,19 @@
 {
   "name": "fastify-poppy",
   "version": "0.1.0",
-  "description": "Personal Agent Protocol discovery and OAuth protected resource metadata for Fastify",
+  "description": "Fastify plugin for Personal Agent Protocol (Poppy 1.0) discovery at /.well-known/poppy.json and RFC 9728 OAuth metadata.",
   "keywords": [
     "fastify",
     "fastify-plugin",
     "poppy",
     "personal-agent-protocol",
     "well-known",
-    "ai-agents"
+    "ai-agents",
+    "poppy.json",
+    "agent-discovery",
+    "oauth",
+    "rfc9728",
+    "oauth-protected-resource"
   ],
   "license": "MIT",
   "repository": {
@@ -38,7 +43,7 @@
   ],
   "scripts": {
     "prebuild": "node scripts/clean.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p build.tsconfig.json",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --no-fsModuleCache"
@@ -56,5 +61,8 @@
     "fastify": "5.12.10",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "poppy-core": "^0.1.0"
   }
 }
